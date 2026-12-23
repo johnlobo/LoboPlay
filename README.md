@@ -1,8 +1,10 @@
 # LoboPlay
 
-Servidor de partidas en directo para mis juegos web: salas privadas con código, sin cuentas ni base de datos. El primero es [CatDoku](https://github.com/johnlobo/CatDokuApp).
+Servidor de partidas en directo para mis juegos web: salas privadas con código, estadísticas y compañeros en línea, sin cuentas. El primero es [CatDoku](https://github.com/johnlobo/CatDokuApp).
 
 - **Común** (`src/rooms.ts`, `src/server.ts`): salas, apodos, anfitrión, cuenta atrás, rondas, puntos, revancha, reconexión y límites.
+- **Lo que se guarda** (`src/store.ts`): jugadores y resultados, en un fichero SQLite (`node:sqlite`).
+- **Quién está** (`src/presence.ts`): compañeros en línea e invitaciones.
 - **De cada juego** (`src/games/<juego>/`): ajustes, reglas y qué ve cada jugador.
 
 Node ejecuta el TypeScript directamente; la única dependencia es `ws`.
@@ -27,12 +29,20 @@ La app lleva una copia de `src/protocol.ts` y de `src/games/<juego>/protocol.ts`
 
 - **Entrar**: `create` o `join` con el código. El servidor responde con un secreto (`token`) que solo sirve para volver a ese sitio con `resume`.
 - **Jugar**: `move`, con el número de ronda. El servidor comprueba cada jugada, y quién fue antes es el orden de llegada.
+- **Quién es**: la app crea una clave al azar y la manda en `key` al entrar. Sin ella se juega igual, pero no cuenta. Los demás solo ven un `pid`.
+- **La otra conexión**: con la app abierta, `hello` por un WebSocket aparte. Por ahí llegan `me` (estadísticas y compañeros, cada vez que cambian) e `invite`. También sirve para quitar a un compañero (`remove`), cambiar de móvil (`link` y `claim`) y borrarlo todo (`wipe`).
 - **Tiempos**: con la partida en marcha se guarda el sitio 1 minuto, y en la espera 5. Una sala sin actividad se borra a los 10 minutos.
+
+## Estadísticas
+
+Al terminar una partida, la sala da un `Report` y el servidor lo guarda. Quien se va a medias la pierde; si nadie ha puesto un gato, no se apunta. El marcador entre dos jugadores cuenta quién quedó por delante, también en partidas de más de dos.
+
+Están en `DATA/loboplay.db` (por defecto, `data/`), con una copia diaria en `DATA/copias` (las siete últimas). Para recuperar una: parar el servidor, borrar `loboplay.db-wal` y `loboplay.db-shm`, y poner la copia en el sitio de `loboplay.db`.
 
 ## Añadir un juego
 
 1. `src/games/<juego>/protocol.ts`: ajustes (con `wins`, las rondas que hay que ganar), jugada y lo que se ve de la ronda.
-2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí.
+2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí. `kind()` y `detail()` son para las estadísticas.
 3. Registrarlo en `src/main.ts` y poner `ORIGINS_<JUEGO>` en `compose.yml`.
 4. En Caddy, `handle /partidas/*` en la web del juego.
 
@@ -49,10 +59,12 @@ Vale para juegos de turnos o de «quién llega antes». Uno de acción, con much
 
 Cualquiera puede conectarse, así que:
 
-- El contenedor está aislado (`compose.yml`): red propia sin salida, a la que solo llega Caddy; sin volúmenes, claves ni permisos.
+- El contenedor está aislado (`compose.yml`): red propia sin salida, a la que solo llega Caddy; sin claves ni permisos. Solo puede escribir en su carpeta de datos.
 - Solo entran las webs de cada juego (cabecera `Origin`). Eso frena a otras webs, no a un programa.
 - Límites: conexiones por IP y en total, salas, salas creadas por IP, códigos fallados, tamaño y frecuencia de los mensajes.
-- No se guarda nada: un apodo y un código, en memoria, hasta que se borra la sala. Sin chat.
+- Se guardan un apodo y los resultados, ni correos ni contraseñas; de la clave de cada móvil, solo su huella. Cada uno puede borrar lo suyo (en las copias dura hasta 7 días más), y quien no juega en un año se borra solo. Sin chat.
+- Solo se ven en línea los que han jugado juntos y no se han quitado, y cada uno puede ocultarse.
+- La base de datos tiene tope: jugadores nuevos por IP, partidas por jugador y día, y 100 MB en total.
 - La solución del tablero no sale del servidor hasta que acaba la ronda. Aun así, un programa puede resolver el tablero: vale para jugar entre amigos, no para una clasificación.
 
 ## Despliegue
