@@ -42,7 +42,7 @@ Están en `DATA/loboplay.db` (por defecto, `data/`), con una copia diaria en `DA
 ## Añadir un juego
 
 1. `src/games/<juego>/protocol.ts`: ajustes (con `wins`, las rondas que hay que ganar), jugada y lo que se ve de la ronda.
-2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí. `kind()` y `detail()` son para las estadísticas.
+2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `format()` dice cómo va la partida: cada uno por su cuenta, por equipos, todos juntos o por eliminación. `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí. `kind()` y `detail()` son para las estadísticas.
 3. Registrarlo en `src/main.ts` y poner `ORIGINS_<JUEGO>` en `compose.yml`.
 4. En Caddy, `handle /partidas/*` en la web del juego.
 
@@ -52,8 +52,12 @@ Vale para juegos de turnos o de «quién llega antes». Uno de acción, con much
 
 - **Carrera** (2 a 8): cada uno su tablero. De los demás se sabe cuántos gatos llevan, no dónde.
 - **Conquista** (2 a 4): un tablero para todos; el gato es de quien lo encuentra primero.
-- Un gato equivocado deja 5 segundos sin poder poner otro. En los empates gana quien ha fallado menos y, si no, quien llegó antes a esa cuenta.
-- `boards.json`: 100 tableros de cada tamaño (6×6 a 9×9), generados con `generator/gen_multi.py` de CatDokuApp. No están entre los niveles ni los retos.
+- **Equipos** (4): conquista de dos contra dos.
+- **Cooperativo** (2 a 4): un tablero de 8×8 a 11×11 entre todos, con X compartidas (`x`) y 3 vidas del grupo. No cambia el marcador entre jugadores.
+- **Maratón** (2 a 8): tableros seguidos, los mismos para todos, durante 3 a 6 minutos. Se puede saltar uno (`skip`) a cambio de 5 segundos.
+- **Eliminación** (3 a 8): cada ronda cae el último, y se queda mirando a quien va primero.
+- Un gato equivocado deja 5 segundos sin poder poner otro (en cooperativo cuesta una vida). En los empates gana quien ha fallado menos y, si no, quien llegó antes a esa cuenta.
+- `boards.json`: 100 tableros de cada tamaño de 6×6 a 9×9 y 24 de 10×10 y de 11×11 (las regiones y filas, en base 36), generados con `generator/gen_multi.py` de CatDokuApp. No están entre los niveles ni los retos.
 
 ## Seguridad
 

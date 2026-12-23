@@ -88,7 +88,7 @@ describe('carrera', () => {
     for (const cell of CATS.slice(1)) t.cat(t.players[0], cell)
     for (const cell of CATS) t.cat(t.players[1], cell)
     const view = t.view(0)
-    expect(view).toMatchObject({ phase: 'finished', roundWinner: t.players[1].id, champions: [t.players[1].id] })
+    expect(view).toMatchObject({ phase: 'finished', roundWinners: [t.players[1].id], champions: [t.players[1].id] })
     expect(view.match!.solution!.toSorted()).toEqual(CATS.toSorted())
     t.cat(t.players[0], CATS[0]) // tarde
     expect(t.view(0).players[0].score).toBe(5)
@@ -103,7 +103,7 @@ describe('carrera', () => {
     const empty = table({}, 2)
     empty.begin()
     empty.pass(5 * 60_000)
-    expect(empty.view(0)).toMatchObject({ phase: 'finished', roundWinner: null, champions: [] })
+    expect(empty.view(0)).toMatchObject({ phase: 'finished', roundWinners: [], champions: [] })
   })
 })
 
@@ -125,7 +125,7 @@ describe('conquista', () => {
     t.cat(t.players[0], WRONG[0])
     t.pass(BLOCK_MS)
     CATS.forEach((cell, k) => t.cat(t.players[k % 2 ? 1 : 0], cell))
-    expect(t.view(0)).toMatchObject({ phase: 'finished', roundWinner: t.players[1].id })
+    expect(t.view(0)).toMatchObject({ phase: 'finished', roundWinners: [t.players[1].id] })
   })
 
   it('si empatan también en fallos, gana quien llegó antes a esa cuenta', () => {
@@ -135,7 +135,7 @@ describe('conquista', () => {
       t.pass(100)
       t.cat(t.players[k < 3 ? 1 : 0], cell)
     })
-    expect(t.view(0).roundWinner).toBe(t.players[1].id)
+    expect(t.view(0).roundWinners).toEqual([t.players[1].id])
   })
 })
 
@@ -181,7 +181,7 @@ describe('rondas', () => {
         expect(t.view(0)).toMatchObject({
           phase: last ? 'finished' : 'roundEnd',
           round: i + 1,
-          roundWinner: t.players[k].id,
+          roundWinners: [t.players[k].id],
           champions: last ? [t.players[0].id] : [],
         })
         if (last) return
@@ -198,7 +198,7 @@ describe('rondas', () => {
     t.begin()
     win(t, 1)
     t.pass(ROUND_END_MS + COUNTDOWN_MS + 5 * 60_000)
-    expect(t.view(0)).toMatchObject({ phase: 'finished', round: 2, roundWinner: null, champions: [t.players[1].id] })
+    expect(t.view(0)).toMatchObject({ phase: 'finished', round: 2, roundWinners: [], champions: [t.players[1].id] })
   })
 
   it('la revancha empieza de cero, y se puede volver a los ajustes', () => {
