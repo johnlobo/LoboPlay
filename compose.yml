@@ -1,0 +1,24 @@
+# LoboPlay en vps1: ~/docker/loboplay/compose.yml (copia de este fichero).
+# Desplegado por GitHub Actions (release.yml) a través de ~/bin/deploy-app: compose pull + up -d.
+#
+# Lo usa gente sin cuenta, así que está aislado: red propia sin salida a
+# internet en la que solo entra Caddy, sin volúmenes, sin claves y sin permisos.
+services:
+  loboplay:
+    image: ghcr.io/johnlobo/loboplay:latest
+    container_name: loboplay
+    restart: unless-stopped
+    environment:
+      ORIGINS_CATDOKU: https://catdoku.vps1.digitalpartners.es
+    networks: [loboplay]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 160m
+    cpus: 0.5
+    pids_limit: 50
+
+# Creada a mano, porque Caddy también está en ella: docker network create --internal loboplay
+networks:
+  loboplay:
+    external: true
