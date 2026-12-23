@@ -8,9 +8,7 @@
  *
  * El servidor manda la sala entera en cada cambio: reconectar es recibirla otra vez.
  */
-export const PROTOCOL = 2
-
-export const MIN_PLAYERS = 2
+export const PROTOCOL = 3
 
 export const NICK_MAX = 12
 export const CODE_LENGTH = 5
@@ -33,6 +31,8 @@ export type ClientMessage<Options extends BaseOptions = BaseOptions, Move = unkn
   | { t: 'options'; options: Options }
   /** Empieza la partida, o la revancha. Solo quien manda en la sala. */
   | { t: 'start' }
+  /** Pasarse al otro equipo, en la sala de espera. */
+  | { t: 'team' }
   /** De los resultados a la sala de espera, para cambiar los ajustes. */
   | { t: 'lobby' }
   | { t: 'move'; round: number; move: Move }
@@ -99,6 +99,10 @@ export interface PlayerView {
   online: boolean
   /** Juega la ronda en curso. Quien llega tarde espera a la siguiente. */
   playing: boolean
+  /** 0 o 1, o null si el modo no va por equipos. */
+  team: number | null
+  /** Eliminación: la ronda en la que cayó. 0 si sigue. */
+  out: number
   /** Rondas ganadas. */
   points: number
   /** Lo que lleva en esta ronda: gatos, fichas... */
@@ -111,14 +115,16 @@ export interface RoomView<Options extends BaseOptions = BaseOptions, Match = unk
   options: Options
   host: number
   players: PlayerView[]
+  /** Están todos los que hacen falta para empezar. */
+  ready: boolean
   round: number
   /** Milisegundos hasta que acabe la fase, si tiene final. */
   left: number | null
   /** La ronda, tal como la puede ver este jugador. */
   match: Match | null
   /** Quién ha ganado la última ronda. */
-  roundWinner: number | null
-  /** Al terminar: quién ha ganado. Más de uno es un empate. */
+  roundWinners: number[]
+  /** Al terminar: quién ha ganado. Más de uno es un empate, un equipo o el grupo entero. */
   champions: number[]
 }
 

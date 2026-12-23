@@ -9,7 +9,6 @@ import { randomBytes, randomInt } from 'node:crypto'
 import {
   CODE_ALPHABET,
   CODE_LENGTH,
-  MIN_PLAYERS,
   type BaseOptions,
   type Phase,
   type RoomView,
@@ -25,22 +24,41 @@ export interface Match {
   view(player: number, now: number): unknown
   /** Lo que lleva cada uno: gatos, fichas... */
   score(player: number): number
-  isOver(): boolean
+  /** `players`: los que siguen jugando. */
+  isOver(players: number[]): boolean
   /** Se acaba el tiempo. */
   stop(): void
-  /** Quién gana de estos jugadores, o null si nadie ha hecho nada. */
-  winner(players: number[]): number | null
-  /** Para las estadísticas: fallos, y lo que tardó en acabar si es un tiempo que se pueda comparar. */
-  detail(player: number): { misses: number; ms: number | null }
+  /** Quién gana la ronda de estos jugadores: uno, un equipo, el grupo entero... o nadie. */
+  winners(players: number[]): number[]
+  /** El último, que es quien cae en eliminación. */
+  last(players: number[]): number | null
+  /** Para las estadísticas: gatos (o fichas...), fallos, y lo que tardó en acabar si es un tiempo que se pueda comparar. */
+  detail(player: number): { made: number; misses: number; ms: number | null }
 }
+
+/** Quien juega una ronda. */
+export interface Seat {
+  id: number
+  team: number
+}
+
+/**
+ * - solo: cada uno por su cuenta, a rondas ganadas.
+ * - teams: lo mismo, entre dos equipos.
+ * - coop: todos juntos, a una ronda.
+ * - knockout: cada ronda cae el último, hasta que queda uno.
+ */
+export type Format = 'solo' | 'teams' | 'coop' | 'knockout'
 
 export interface Game<Options extends BaseOptions = BaseOptions> {
   /** Los ajustes que manda la app, comprobados. Null si no valen. */
   parseOptions(raw: unknown): Options | null
+  minPlayers(options: Options): number
   maxPlayers(options: Options): number
+  format(options: Options): Format
   roundMs(options: Options): number
   /** `used` es de la sala: el juego apunta ahí lo que no quiere repetir. */
-  start(options: Options, players: number[], used: Set<number>, now: number): Match
+  start(options: Options, seats: Seat[], used: Set<number>, now: number): Match
   /** Cómo se agrupan sus partidas en las estadísticas. */
   kind(options: Options): { mode: string; size: number }
 }
@@ -52,7 +70,7 @@ export interface Report {
   players: {
     account: number
     place: number
-    /** Ha ganado, y él solo. */
+    /** Ha ganado, y no ha sido un empate. */
     won: boolean
     rounds: number
     roundsWon: number
@@ -68,6 +86,7 @@ interface Tally {
   /** La última ronda que ha jugado. */
   last: number
   rounds: number
+  made: number
   misses: number
   best: number | null
 }
@@ -85,6 +104,10 @@ export interface Player {
   send: Send | null
   offlineSince: number
   playing: boolean
+  /** 0 o 1. Solo cuenta en los modos por equipos. */
+  team: number
+  /** Eliminación: la ronda en la que cayó. */
+  out: number
   points: number
   /** Suma de todas las rondas: desempata. */
   total: number
@@ -109,7 +132,7 @@ export class Room {
   round = 0
   private match: Match | null = null
   private phaseUntil: number | null = null
-  private roundWinner: number | null = null
+  private roundWinners: number[] = []
   private champions: number[] = []
   private used = new Set<number>()
   private tallies = new Map<number, Tally>()
@@ -146,12 +169,35 @@ export class Room {
       send,
       offlineSince: 0,
       playing: false,
+      team: this.side(0) > this.side(1) ? 1 : 0,
+      out: 0,
       points: 0,
       total: 0,
     }
     this.players.push(player)
     this.touch(now)
     return player
+  }
+
+  private side(team: number): number {
+    return this.players.filter((p) => p.team === team).length
+  }
+
+  private get format(): Format {
+    return this.game.format(this.options)
+  }
+
+  switchTeam(player: Player, now: number): void {
+    if (this.phase !== 'lobby') return
+    player.team = 1 - player.team
+    this.touch(now)
+  }
+
+  /** Están los que hacen falta, y repartidos por igual si es por equipos. */
+  private ready(): boolean {
+    const here = this.players.filter((p) => p.send)
+    if (here.length < this.game.minPlayers(this.options)) return false
+    return this.format !== 'teams' || here.filter((p) => p.team === 0).length * 2 === here.length
   }
 
   /** Vuelve a su sitio quien tenga el secreto. */
@@ -174,7 +220,7 @@ export class Room {
   leave(player: Player, now: number): void {
     this.players = this.players.filter((p) => p !== player)
     this.touch(now)
-    this.checkEnough()
+    this.checkEnough(now)
   }
 
   /** Manda el más antiguo que siga conectado (o que acabe de cortarse). */
@@ -192,9 +238,9 @@ export class Room {
 
   start(player: Player, now: number): void {
     if (player.id !== this.host(now) || (this.phase !== 'lobby' && this.phase !== 'finished')) return
-    if (this.players.filter((p) => p.send).length < MIN_PLAYERS) return
+    if (!this.ready()) return
     for (const p of this.players) {
-      p.points = p.total = 0
+      p.points = p.total = p.out = 0
       p.playing = false
     }
     this.champions = []
@@ -218,7 +264,7 @@ export class Room {
     this.activity = now
     if (event) player.send?.({ t: 'event', event })
     if (changed) this.dirty = true
-    if (this.match!.isOver()) this.endRound(now)
+    if (this.match!.isOver(this.ids())) this.endRound(now)
   }
 
   /** Lo que toca por la hora que es. Devuelve false si la sala ya no hace falta. */
@@ -228,7 +274,7 @@ export class Room {
     if (kept.length !== this.players.length) {
       this.players = kept
       this.dirty = true
-      this.checkEnough()
+      this.checkEnough(now)
     }
     if (!this.players.length) return false
     const waiting = this.phase === 'lobby' || this.phase === 'finished'
@@ -273,13 +319,16 @@ export class Room {
         color: p.color,
         online: p.send !== null,
         playing: p.playing,
+        team: this.format === 'teams' ? p.team : null,
+        out: p.out,
         points: p.points,
-        score: match && p.playing ? match.score(p.id) : 0,
+        score: match ? match.score(p.id) : 0,
       })),
+      ready: this.ready(),
       round: this.round,
       left: this.phaseUntil === null ? null : Math.max(0, this.phaseUntil - now),
       match: match?.view(player.id, now) ?? null,
-      roundWinner: this.roundWinner,
+      roundWinners: this.roundWinners,
       champions: this.champions,
     }
   }
@@ -299,11 +348,17 @@ export class Room {
     return this.players.filter((p) => p.playing)
   }
 
+  private ids(): number[] {
+    return this.active().map((p) => p.id)
+  }
+
   private nextRound(now: number): void {
-    // Juegan los que están: también quien ha llegado con la partida empezada
-    for (const p of this.players) p.playing = p.send !== null || p.playing
     this.round++
-    this.roundWinner = null
+    // Juegan los que están: también quien ha llegado con la partida empezada,
+    // menos en eliminación, donde ya no puede entrar nadie
+    const closed = this.format === 'knockout' && this.round > 1
+    for (const p of this.players) if (!closed) p.playing = p.send !== null || p.playing
+    this.roundWinners = []
     this.match = null
     this.activity = now
     this.enter('countdown', now + COUNTDOWN_MS)
@@ -311,9 +366,9 @@ export class Room {
 
   private beginRound(now: number): void {
     const active = this.active()
-    this.match = this.game.start(this.options, active.map((p) => p.id), this.used, now)
+    this.match = this.game.start(this.options, active.map(({ id, team }) => ({ id, team })), this.used, now)
     for (const player of active) {
-      const tally = this.tallies.get(player.id) ?? { player, last: 0, rounds: 0, misses: 0, best: null }
+      const tally = this.tallies.get(player.id) ?? { player, last: 0, rounds: 0, made: 0, misses: 0, best: null }
       tally.last = this.round
       tally.rounds++
       this.tallies.set(player.id, tally)
@@ -322,15 +377,24 @@ export class Room {
   }
 
   private endRound(now: number): void {
+    this.match!.stop()
     const active = this.active()
-    this.roundWinner = this.match!.winner(active.map((p) => p.id))
+    this.roundWinners = this.match!.winners(this.ids())
     this.count()
-    for (const p of active) if (p.id === this.roundWinner) p.points++
+    for (const p of active) if (this.roundWinners.includes(p.id)) p.points++
     this.activity = now
     // Si nadie ha hecho nada en toda la ronda, no hay nadie jugando: sin esto,
     // una sala abandonada con la app abierta no acabaría nunca
-    const done = active.some((p) => p.points >= this.options.wins)
-    if (done || this.roundWinner === null) this.finish()
+    const nobody = !this.roundWinners.length
+    if (this.format === 'coop') this.end(nobody ? [] : active)
+    else if (this.format === 'knockout' && !nobody) {
+      const loser = active.find((p) => p.id === this.match!.last(this.ids()))!
+      loser.playing = false
+      loser.out = this.round
+      const left = this.active()
+      if (left.length === 1) this.end(left)
+      else this.enter('roundEnd', now + ROUND_END_MS)
+    } else if (nobody || active.some((p) => p.points >= this.options.wins)) this.finish()
     else this.enter('roundEnd', now + ROUND_END_MS)
   }
 
@@ -338,8 +402,9 @@ export class Room {
   private count(): void {
     for (const tally of this.tallies.values()) {
       if (tally.last !== this.round) continue
-      const { misses, ms } = this.match!.detail(tally.player.id)
+      const { made, misses, ms } = this.match!.detail(tally.player.id)
       tally.player.total += this.match!.score(tally.player.id)
+      tally.made += made
       tally.misses += misses
       if (ms !== null) tally.best = Math.min(ms, tally.best ?? Infinity)
     }
@@ -349,8 +414,13 @@ export class Room {
     const active = this.active()
     const best = (values: number[]) => Math.max(0, ...values)
     let top = active.filter((p) => p.points === best(active.map((q) => q.points)))
-    top = top.filter((p) => p.total === best(top.map((q) => q.total)))
-    this.end(top.filter((p) => p.points + p.total > 0))
+    // Los de un equipo van juntos: cuenta lo que han sumado entre todos
+    const total = (p: Player) =>
+      this.format === 'teams' ? active.filter((q) => q.team === p.team).reduce((sum, q) => sum + q.total, 0) : p.total
+    top = top.filter((p) => total(p) === best(top.map(total)))
+    top = top.filter((p) => p.points + total(p) > 0)
+    // Gana el equipo entero, también quien entró a mitad de partida
+    this.end(this.format === 'teams' ? active.filter((p) => top.some((q) => q.team === p.team)) : top)
   }
 
   private end(champions: Player[]): void {
@@ -363,9 +433,18 @@ export class Room {
   private report(champions: Player[]): Report | null {
     const tallies = [...this.tallies.values()]
     // Sin una sola jugada buena, o con todos fuera, no ha habido partida
-    if (!this.active().length || tallies.length < MIN_PLAYERS || !tallies.some((t) => t.player.total)) return null
+    if (!this.active().length || tallies.length < 2 || !tallies.some((t) => t.made)) return null
+    const { format } = this
+    const together = format === 'coop' || (format === 'teams' && new Set(champions.map((p) => p.team)).size === 1)
     // Primero quien gana; luego, quien sigue en la sala, por rondas y por lo que ha sumado
-    const rank = ({ player: p }: Tally) => [Number(champions.includes(p)), Number(this.players.includes(p)), p.points, p.total]
+    // Eliminado, se puede ir sin perder el puesto: solo cuenta hasta dónde llegó
+    const rank = ({ player: p, last }: Tally) => {
+      const [won, here] = [Number(champions.includes(p)), Number(this.players.includes(p))]
+      if (format === 'coop') return [0]
+      if (format === 'knockout') return [won, last, here, p.points, p.total]
+      // Los dos de un equipo quedan igual
+      return format === 'teams' ? [won, here, p.points] : [won, here, p.points, p.total]
+    }
     const beats = (a: Tally, b: Tally) => {
       const [x, y] = [rank(a), rank(b)]
       const k = x.findIndex((v, i) => v !== y[i])
@@ -380,10 +459,10 @@ export class Room {
       players.set(account, {
         account,
         place: 1 + tallies.filter((o) => beats(o, t)).length,
-        won: champions.length === 1 && champions[0] === t.player,
+        won: champions.includes(t.player) && (champions.length === 1 || together),
         rounds: t.rounds + (before?.rounds ?? 0),
         roundsWon: t.player.points + (before?.roundsWon ?? 0),
-        score: t.player.total + (before?.score ?? 0),
+        score: t.made + (before?.score ?? 0),
         misses: t.misses + (before?.misses ?? 0),
         best: t.best === null ? (before?.best ?? null) : Math.min(t.best, before?.best ?? Infinity),
       })
@@ -391,13 +470,17 @@ export class Room {
     return players.size ? { ...this.game.kind(this.options), players: [...players.values()] } : null
   }
 
-  /** Si con la partida en marcha queda uno solo, gana. */
-  private checkEnough(): void {
+  /** Alguien se ha ido: puede que ya no haya contra quién jugar, o que solo se le esperara a él. */
+  private checkEnough(now: number): void {
     if (this.phase === 'lobby' || this.phase === 'finished') return
     const active = this.active()
-    if (active.length >= MIN_PLAYERS) return
+    const sides = this.format === 'teams' ? new Set(active.map((p) => p.team)).size : active.length
+    if (sides >= (this.format === 'coop' ? 1 : 2)) {
+      if (this.phase === 'playing' && this.match!.isOver(this.ids())) this.endRound(now)
+      return
+    }
     if (this.phase === 'playing') this.count()
-    this.end(active)
+    this.end(this.format === 'coop' ? [] : active)
   }
 }
 

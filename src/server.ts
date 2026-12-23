@@ -240,6 +240,7 @@ export function startServer(
       if (message.t === 'move') room.move(player, message.round, message.move, now)
       else if (message.t === 'options') room.setOptions(player, message.options, now)
       else if (message.t === 'start') room.start(player, now)
+      else if (message.t === 'team') room.switchTeam(player, now)
       else if (message.t === 'lobby') room.backToLobby(player, now)
       else if (message.t === 'invite') invite(seat, message.to, now)
       else if (message.t === 'leave') {
