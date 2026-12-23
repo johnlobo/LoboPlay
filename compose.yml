@@ -9,7 +9,7 @@ services:
     container_name: loboplay
     restart: unless-stopped
     environment:
-      ORIGINS_CATDOKU: https://catdoku.vps1.digitalpartners.es
+      ORIGINS_CATDOKU: https://catdoku.vps1.digitalpartners.es,https://catdoku.dp360.eu
     networks: [loboplay]
     read_only: true
     cap_drop: [ALL]
