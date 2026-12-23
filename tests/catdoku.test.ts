@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BLOCK_MS, catdoku, type PackedBoard } from '../src/games/catdoku/game.ts'
-import { COUNTDOWN_MS, GRACE_MS, HOST_GRACE_MS, IDLE_MS, LOBBY_GRACE_MS, ROUND_END_MS, Rooms, type Player } from '../src/rooms.ts'
+import { COUNTDOWN_MS, GRACE_MS, HOST_GRACE_MS, IDLE_MS, LOBBY_GRACE_MS, ROUND_END_MS, Rooms, type Player, type Report } from '../src/rooms.ts'
 import type { MatchView, Options } from '../src/games/catdoku/protocol.ts'
 import { cleanNick, parseCode, type RoomView as AnyRoom, type ServerMessage } from '../src/protocol.ts'
 
@@ -18,17 +18,20 @@ const WRONG = Array.from({ length: 36 }, (_, i) => i).filter((i) => !CATS.includ
 /** Una sala con su reloj y lo último que ha visto cada uno. */
 function table(options: Partial<Options>, count: number) {
   let now = 1_000_000
-  const rooms = new Rooms(catdoku(BOARDS), 10)
+  const reports: Report[] = []
+  const rooms = new Rooms(catdoku(BOARDS), 10, (r) => reports.push(r))
   const room = rooms.create({ mode: 'race', n: 6, wins: 1, ...options }, now)!
   const seen: ServerMessage[][] = []
   const add = (nick: string) => {
     const box: ServerMessage[] = []
     seen.push(box)
-    return room.join(nick, (m) => box.push(structuredClone(m)), now)
+    const id = 100 + seen.length
+    return room.join(nick, (m) => box.push(structuredClone(m)), now, { id, pid: `p${id}` })
   }
   const players = Array.from({ length: count }, (_, k) => add(`J${k + 1}`))
   const t = {
     rooms,
+    reports,
     room,
     players,
     add,
@@ -328,5 +331,78 @@ describe('códigos y apodos', () => {
     expect(cleanNick('x'.repeat(50))).toHaveLength(12)
     expect(cleanNick('🐱')).toBe('')
     expect(cleanNick({})).toBe('')
+  })
+})
+
+describe('lo que se guarda de cada partida', () => {
+  it('rondas, gatos, fallos, puesto y mejor tiempo', () => {
+    const t = table({ wins: 2 }, 2)
+    const [a, b] = t.players
+    t.begin()
+    t.cat(b, CATS[0])
+    t.cat(b, WRONG[0])
+    t.pass(20_000)
+    for (const c of CATS) t.cat(a, c)
+    t.pass(ROUND_END_MS + COUNTDOWN_MS)
+    t.pass(9000)
+    for (const c of CATS) t.cat(a, c)
+    expect(t.reports).toEqual([
+      {
+        mode: 'race',
+        size: 6,
+        players: [
+          { account: 101, place: 1, won: true, rounds: 2, roundsWon: 2, score: 12, misses: 0, best: 9000 },
+          { account: 102, place: 2, won: false, rounds: 2, roundsWon: 0, score: 1, misses: 1, best: null },
+        ],
+      },
+    ])
+  })
+
+  it('irse a media partida es perderla, aunque se fuera ganando', () => {
+    const t = table({}, 2)
+    t.begin()
+    t.cat(t.players[0], CATS[0])
+    t.room.leave(t.players[0], t.now())
+    expect(t.reports).toHaveLength(1)
+    expect(t.reports[0].players).toMatchObject([
+      { account: 101, place: 2, won: false, score: 1 },
+      { account: 102, place: 1, won: true, score: 0 },
+    ])
+  })
+
+  it('no se apunta si nadie ha puesto un gato', () => {
+    const t = table({}, 2)
+    t.begin()
+    t.room.leave(t.players[0], t.now())
+    expect(t.view(1).phase).toBe('finished')
+    expect(t.reports).toEqual([])
+  })
+
+  it('en conquista no hay mejor tiempo, y un empate no lo gana nadie', () => {
+    const t = table({ mode: 'conquest' }, 3)
+    t.begin()
+    CATS.forEach((c, k) => t.cat(t.players[k % 2], c))
+    expect(t.reports[0].players.map((p) => p.best)).toEqual([null, null, null])
+    expect(t.reports[0].players.map((p) => p.place)).toEqual([1, 2, 3])
+  })
+
+  it('cada revancha es otra partida', () => {
+    const t = table({}, 2)
+    for (let k = 0; k < 2; k++) {
+      t.begin()
+      for (const c of CATS) t.cat(t.players[1], c)
+    }
+    expect(t.reports.map((r) => r.players.map((p) => p.score))).toEqual([[0, 6], [0, 6]])
+  })
+
+  it('quien se corta y entra con el código recupera su sitio; dos móviles suyos a la vez, no', () => {
+    const t = table({}, 2)
+    const me = { id: 102, pid: 'p102' }
+    const twin = t.room.join('Yo', () => {}, t.now(), me)
+    expect(twin.account).toBeNull()
+    t.room.leave(twin, t.now())
+    t.drop(t.players[1])
+    expect(t.room.join('Yo', () => {}, t.now(), me)).toBe(t.players[1])
+    expect(t.room.players).toHaveLength(2)
   })
 })

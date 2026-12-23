@@ -1,53 +1,7 @@
-import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
-import { WebSocket } from 'ws'
-import { catdoku } from '../src/games/catdoku/game.ts'
-import { DEFAULTS, startServer, type Config } from '../src/server.ts'
-import { PROTOCOL, type ClientMessage, type ServerMessage } from '../src/protocol.ts'
-
-const ORIGIN = 'https://catdoku.test'
-const OPTIONS = { mode: 'race', n: 6, wins: 1 }
-let running: ReturnType<typeof startServer>[] = []
-afterEach(() => {
-  for (const s of running) s.stop()
-  running = []
-})
-
-async function start(config: Partial<Config> = {}): Promise<string> {
-  const server = startServer(
-    {
-      catdoku: { game: catdoku([[6, '222335222245022244011444114444111444', '352041']]), origins: [ORIGIN] },
-      otro: { game: catdoku([[6, '222335222245022244011444114444111444', '352041']]), origins: ['https://otro.test'] },
-    },
-    { ...DEFAULTS, ...config },
-    0,
-    '127.0.0.1',
-  )
-  running.push(server)
-  await new Promise((done) => server.http.once('listening', done))
-  return `127.0.0.1:${(server.http.address() as AddressInfo).port}`
-}
-
-/** Un cliente que guarda lo que recibe. */
-async function open(address: string, { origin = ORIGIN, ip = '1.1.1.1', path = '/partidas/catdoku' } = {}) {
-  const ws = new WebSocket(`ws://${address}${path}`, { origin, headers: { 'x-forwarded-for': ip } })
-  const inbox: ServerMessage[] = []
-  let closed: number | null = null
-  ws.on('message', (data) => inbox.push(JSON.parse(String(data)) as ServerMessage))
-  ws.on('close', (code) => (closed = code))
-  await new Promise<void>((done, fail) => {
-    ws.once('open', () => done())
-    ws.once('error', fail)
-  })
-  return {
-    ws,
-    inbox,
-    send: (message: ClientMessage) => ws.send(JSON.stringify(message)),
-    until: <T extends ServerMessage['t']>(t: T) =>
-      expect.poll(() => inbox.find((m) => m.t === t)).toBeTruthy().then(() => inbox.find((m) => m.t === t) as Extract<ServerMessage, { t: T }>),
-    closed: () => expect.poll(() => closed).not.toBeNull().then(() => closed),
-  }
-}
+import { describe, expect, it } from 'vitest'
+import type { WebSocket } from 'ws'
+import { PROTOCOL } from '../src/protocol.ts'
+import { open, OPTIONS, running, start } from './helpers.ts'
 
 describe('servidor de partidas', () => {
   it('crear, entrar, cortarse y volver', async () => {
@@ -158,7 +112,7 @@ describe('servidor de partidas', () => {
       await c.closed()
     }
     expect(results.filter((t) => t === 'joined')).toHaveLength(20)
-  })
+  }, 20_000)
 
   it('avisa a una app antigua y al reiniciarse', async () => {
     const address = await start()

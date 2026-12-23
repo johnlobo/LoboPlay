@@ -32,10 +32,12 @@ class CatdokuMatch implements Match {
   private readonly solution: Set<number>
   private readonly shared: boolean
   private readonly runners: Map<number, Runner>
+  private readonly started: number
   private over = false
 
-  constructor([n, regions, rows]: PackedBoard, options: Options, players: number[]) {
+  constructor([n, regions, rows]: PackedBoard, options: Options, players: number[], now: number) {
     this.n = n
+    this.started = now
     this.regions = regions
     this.solution = new Set(Array.from(rows, (r, c) => Number(r) * n + c))
     this.shared = options.mode === 'conquest'
@@ -84,6 +86,13 @@ class CatdokuMatch implements Match {
     return this.runners.get(player)?.cats.size ?? 0
   }
 
+  detail(player: number): ReturnType<Match['detail']> {
+    const me = this.runners.get(player)
+    // Solo se puede comparar el tiempo de quien completa él solo el tablero
+    const complete = !this.shared && me?.cats.size === this.n
+    return { misses: me?.wrong.size ?? 0, ms: complete ? me.lastCat - this.started : null }
+  }
+
   isOver(): boolean {
     return this.over
   }
@@ -112,7 +121,8 @@ export function catdoku(boards: PackedBoard[]): Game<Options> {
     },
     maxPlayers: ({ mode }) => MAX_PLAYERS[mode],
     roundMs: ({ n }) => MINUTES[n] * 60_000,
-    start(options, players, used) {
+    kind: ({ mode, n }) => ({ mode, size: n }),
+    start(options, players, used, now) {
       const fits = boards.flatMap(([n], i) => (n === options.n ? [i] : []))
       let fresh = fits.filter((i) => !used.has(i))
       if (!fresh.length) {
@@ -121,7 +131,7 @@ export function catdoku(boards: PackedBoard[]): Game<Options> {
       }
       const pick = fresh[randomInt(fresh.length)]
       used.add(pick)
-      return new CatdokuMatch(boards[pick], options, players)
+      return new CatdokuMatch(boards[pick], options, players, now)
     },
   }
 }

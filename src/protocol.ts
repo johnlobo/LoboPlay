@@ -14,6 +14,8 @@ export const MIN_PLAYERS = 2
 
 export const NICK_MAX = 12
 export const CODE_LENGTH = 5
+/** El de cambiar de móvil: más largo, porque da acceso a un jugador. */
+export const LINK_LENGTH = 8
 /** Sin 0/O ni 1/I/L: el código se lee en voz alta y se escribe en el móvil. */
 export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 
@@ -24,8 +26,9 @@ export interface BaseOptions {
 }
 
 export type ClientMessage<Options extends BaseOptions = BaseOptions, Move = unknown> =
-  | { t: 'create'; v: number; nick: string; options: Options }
-  | { t: 'join'; v: number; code: string; nick: string }
+  /** `key` es la clave de este móvil (32 bytes al azar, en base64url). Sin ella se juega igual, pero no cuenta. */
+  | { t: 'create'; v: number; nick: string; options: Options; key?: string }
+  | { t: 'join'; v: number; code: string; nick: string; key?: string }
   | { t: 'resume'; v: number; code: string; token: string }
   | { t: 'options'; options: Options }
   /** Empieza la partida, o la revancha. Solo quien manda en la sala. */
@@ -33,8 +36,48 @@ export type ClientMessage<Options extends BaseOptions = BaseOptions, Move = unkn
   /** De los resultados a la sala de espera, para cambiar los ajustes. */
   | { t: 'lobby' }
   | { t: 'move'; round: number; move: Move }
+  /** Desde una sala: que un compañero que está en línea reciba la invitación. */
+  | { t: 'invite'; to: string }
   | { t: 'leave' }
   | { t: 'ping' }
+
+/** Por la otra conexión, la que está abierta mientras lo esté la app. */
+export type HomeMessage =
+  | { t: 'hello'; v: number; key: string; hidden: boolean }
+  /** Quitar a un compañero. */
+  | { t: 'remove'; pid: string }
+  /** Un código para seguir siendo el mismo en otro móvil, y usarlo allí. */
+  | { t: 'link' }
+  | { t: 'claim'; code: string }
+  /** Borrar todo lo que el servidor sabe de este jugador. */
+  | { t: 'wipe' }
+  | { t: 'ping' }
+
+export interface Stats {
+  played: number
+  won: number
+  rounds: number
+  roundsWon: number
+  /** Gatos, fichas... de todas las partidas. */
+  score: number
+  misses: number
+  /** Partidas ganadas seguidas. */
+  streak: number
+  bestStreak: number
+  modes: { mode: string; played: number; won: number }[]
+  /** Mejor tiempo por tamaño de tablero. */
+  best: { size: number; ms: number }[]
+}
+
+export interface FriendView {
+  pid: string
+  nick: string
+  /** `busy`: en una sala. */
+  state: 'on' | 'busy' | 'off'
+  /** Veces que cada uno ha quedado por delante del otro. */
+  won: number
+  lost: number
+}
 
 export type ErrorCode =
   | 'version'
@@ -48,6 +91,8 @@ export type Phase = 'lobby' | 'countdown' | 'playing' | 'roundEnd' | 'finished'
 
 export interface PlayerView {
   id: number
+  /** Quién es, de una sala a otra. Null si sus partidas no se guardan. */
+  pid: string | null
   nick: string
   /** 0..7: nadie lo comparte en una sala. */
   color: number
@@ -83,13 +128,19 @@ export type ServerMessage<Options extends BaseOptions = BaseOptions, Match = unk
   /** Algo de la ronda que solo le importa a quien lo recibe. */
   | { t: 'event'; event: Event }
   | { t: 'error'; error: ErrorCode }
+  /** Todo lo de este jugador, cada vez que algo cambia. `pid` es null si aún no ha jugado. */
+  | { t: 'me'; pid: string | null; stats: Stats; friends: FriendView[] }
+  | { t: 'invite'; pid: string; nick: string; code: string; options: Options }
+  | { t: 'link'; code: string; left: number }
+  | { t: 'claimed'; ok: boolean }
+  | { t: 'wiped' }
   | { t: 'pong' }
 
 /** El código como se guarda: sin espacios y en mayúsculas. Null si no puede ser uno. */
-export function parseCode(raw: unknown): string | null {
+export function parseCode(raw: unknown, length = CODE_LENGTH): string | null {
   if (typeof raw !== 'string' || raw.length > 20) return null
   const code = raw.replace(/[\s-]/g, '').toUpperCase()
-  return code.length === CODE_LENGTH && [...code].every((c) => CODE_ALPHABET.includes(c)) ? code : null
+  return code.length === length && [...code].every((c) => CODE_ALPHABET.includes(c)) ? code : null
 }
 
 /** Apodo de hasta 12 caracteres: letras, cifras, espacios y . _ - */

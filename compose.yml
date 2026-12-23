@@ -2,7 +2,8 @@
 # Desplegado por GitHub Actions (release.yml) a través de ~/bin/deploy-app: compose pull + up -d.
 #
 # Lo usa gente sin cuenta, así que está aislado: red propia sin salida a
-# internet en la que solo entra Caddy, sin volúmenes, sin claves y sin permisos.
+# internet en la que solo entra Caddy, sin claves y sin permisos. Solo puede
+# escribir en ./data: los resultados y sus copias.
 services:
   loboplay:
     image: ghcr.io/johnlobo/loboplay:latest
@@ -10,6 +11,9 @@ services:
     restart: unless-stopped
     environment:
       ORIGINS_CATDOKU: https://catdoku.vps1.digitalpartners.es,https://catdoku.dp360.eu
+      DATA: /data
+    volumes:
+      - ./data:/data
     networks: [loboplay]
     read_only: true
     cap_drop: [ALL]

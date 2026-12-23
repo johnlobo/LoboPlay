@@ -15,6 +15,7 @@ import {
   type RoomView,
   type ServerMessage,
 } from './protocol.ts'
+import type { Account } from './store.ts'
 
 /** Una ronda en juego. */
 export interface Match {
@@ -29,6 +30,8 @@ export interface Match {
   stop(): void
   /** Quién gana de estos jugadores, o null si nadie ha hecho nada. */
   winner(players: number[]): number | null
+  /** Para las estadísticas: fallos, y lo que tardó en acabar si es un tiempo que se pueda comparar. */
+  detail(player: number): { misses: number; ms: number | null }
 }
 
 export interface Game<Options extends BaseOptions = BaseOptions> {
@@ -37,13 +40,44 @@ export interface Game<Options extends BaseOptions = BaseOptions> {
   maxPlayers(options: Options): number
   roundMs(options: Options): number
   /** `used` es de la sala: el juego apunta ahí lo que no quiere repetir. */
-  start(options: Options, players: number[], used: Set<number>): Match
+  start(options: Options, players: number[], used: Set<number>, now: number): Match
+  /** Cómo se agrupan sus partidas en las estadísticas. */
+  kind(options: Options): { mode: string; size: number }
+}
+
+/** El resultado de una partida, para guardarlo. */
+export interface Report {
+  mode: string
+  size: number
+  players: {
+    account: number
+    place: number
+    /** Ha ganado, y él solo. */
+    won: boolean
+    rounds: number
+    roundsWon: number
+    score: number
+    misses: number
+    best: number | null
+  }[]
+}
+
+/** Lo que lleva alguien en la partida. Sigue aquí aunque se vaya. */
+interface Tally {
+  player: Player
+  /** La última ronda que ha jugado. */
+  last: number
+  rounds: number
+  misses: number
+  best: number | null
 }
 
 export type Send = (message: ServerMessage) => void
 
 export interface Player {
   id: number
+  /** De quién son los resultados. Null: no se guardan. */
+  account: Account | null
   nick: string
   color: number
   /** El secreto que permite volver a este sitio. */
@@ -78,6 +112,9 @@ export class Room {
   private roundWinner: number | null = null
   private champions: number[] = []
   private used = new Set<number>()
+  private tallies = new Map<number, Tally>()
+  /** Al terminar una partida, si hay algo que guardar. */
+  onReport: (report: Report) => void = () => {}
   private nextId = 1
   private lastHost = 0
   private activity: number
@@ -94,10 +131,15 @@ export class Room {
     return this.players.length >= this.game.maxPlayers(this.options)
   }
 
-  join(nick: string, send: Send, now: number): Player {
+  join(nick: string, send: Send, now: number, account: Account | null = null): Player {
+    const before = account && this.players.find((p) => p.account?.id === account.id)
+    // Quien vuelve a entrar con el código recupera su sitio. Si lo tiene ocupado
+    // (dos móviles suyos en la misma sala), el segundo juega sin contar.
+    if (before && !before.send) return this.resume(before.token, send, now)!
     const taken = new Set(this.players.map((p) => p.color))
     const player: Player = {
       id: this.nextId++,
+      account: before ? null : account,
       nick,
       color: Array.from({ length: COLORS }, (_, k) => k).find((k) => !taken.has(k)) ?? 0,
       token: randomBytes(16).toString('base64url'),
@@ -156,6 +198,7 @@ export class Room {
       p.playing = false
     }
     this.champions = []
+    this.tallies.clear()
     this.round = 0
     this.nextRound(now)
   }
@@ -225,6 +268,7 @@ export class Room {
       host: this.host(now),
       players: this.players.map((p) => ({
         id: p.id,
+        pid: p.account?.pid ?? null,
         nick: p.nick,
         color: p.color,
         online: p.send !== null,
@@ -266,17 +310,22 @@ export class Room {
   }
 
   private beginRound(now: number): void {
-    this.match = this.game.start(this.options, this.active().map((p) => p.id), this.used)
+    const active = this.active()
+    this.match = this.game.start(this.options, active.map((p) => p.id), this.used, now)
+    for (const player of active) {
+      const tally = this.tallies.get(player.id) ?? { player, last: 0, rounds: 0, misses: 0, best: null }
+      tally.last = this.round
+      tally.rounds++
+      this.tallies.set(player.id, tally)
+    }
     this.enter('playing', now + this.game.roundMs(this.options))
   }
 
   private endRound(now: number): void {
     const active = this.active()
     this.roundWinner = this.match!.winner(active.map((p) => p.id))
-    for (const p of active) {
-      p.total += this.match!.score(p.id)
-      if (p.id === this.roundWinner) p.points++
-    }
+    this.count()
+    for (const p of active) if (p.id === this.roundWinner) p.points++
     this.activity = now
     // Si nadie ha hecho nada en toda la ronda, no hay nadie jugando: sin esto,
     // una sala abandonada con la app abierta no acabaría nunca
@@ -285,13 +334,61 @@ export class Room {
     else this.enter('roundEnd', now + ROUND_END_MS)
   }
 
+  /** Suma la ronda a lo que llevaba cada uno, también a quien la dejó a medias. */
+  private count(): void {
+    for (const tally of this.tallies.values()) {
+      if (tally.last !== this.round) continue
+      const { misses, ms } = this.match!.detail(tally.player.id)
+      tally.player.total += this.match!.score(tally.player.id)
+      tally.misses += misses
+      if (ms !== null) tally.best = Math.min(ms, tally.best ?? Infinity)
+    }
+  }
+
   private finish(): void {
     const active = this.active()
     const best = (values: number[]) => Math.max(0, ...values)
     let top = active.filter((p) => p.points === best(active.map((q) => q.points)))
     top = top.filter((p) => p.total === best(top.map((q) => q.total)))
-    this.champions = top.filter((p) => p.points + p.total > 0).map((p) => p.id)
+    this.end(top.filter((p) => p.points + p.total > 0))
+  }
+
+  private end(champions: Player[]): void {
+    this.champions = champions.map((p) => p.id)
     this.enter('finished', null)
+    const report = this.report(champions)
+    if (report) this.onReport(report)
+  }
+
+  private report(champions: Player[]): Report | null {
+    const tallies = [...this.tallies.values()]
+    // Sin una sola jugada buena, o con todos fuera, no ha habido partida
+    if (!this.active().length || tallies.length < MIN_PLAYERS || !tallies.some((t) => t.player.total)) return null
+    // Primero quien gana; luego, quien sigue en la sala, por rondas y por lo que ha sumado
+    const rank = ({ player: p }: Tally) => [Number(champions.includes(p)), Number(this.players.includes(p)), p.points, p.total]
+    const beats = (a: Tally, b: Tally) => {
+      const [x, y] = [rank(a), rank(b)]
+      const k = x.findIndex((v, i) => v !== y[i])
+      return k >= 0 && x[k] > y[k]
+    }
+    const players = new Map<number, Report['players'][number]>()
+    for (const t of tallies) {
+      if (!t.player.account) continue
+      const account = t.player.account.id
+      // Quien se fue y volvió a entrar tiene dos sitios: vale cómo acabó en el último
+      const before = players.get(account)
+      players.set(account, {
+        account,
+        place: 1 + tallies.filter((o) => beats(o, t)).length,
+        won: champions.length === 1 && champions[0] === t.player,
+        rounds: t.rounds + (before?.rounds ?? 0),
+        roundsWon: t.player.points + (before?.roundsWon ?? 0),
+        score: t.player.total + (before?.score ?? 0),
+        misses: t.misses + (before?.misses ?? 0),
+        best: t.best === null ? (before?.best ?? null) : Math.min(t.best, before?.best ?? Infinity),
+      })
+    }
+    return players.size ? { ...this.game.kind(this.options), players: [...players.values()] } : null
   }
 
   /** Si con la partida en marcha queda uno solo, gana. */
@@ -299,8 +396,8 @@ export class Room {
     if (this.phase === 'lobby' || this.phase === 'finished') return
     const active = this.active()
     if (active.length >= MIN_PLAYERS) return
-    this.finish()
-    this.champions = active.map((p) => p.id)
+    if (this.phase === 'playing') this.count()
+    this.end(active)
   }
 }
 
@@ -308,8 +405,10 @@ export class Rooms {
   readonly map = new Map<string, Room>()
   private readonly game: Game
   private readonly max: number
+  private readonly onReport: (report: Report) => void
 
-  constructor(game: Game, max: number) {
+  constructor(game: Game, max: number, onReport: (report: Report) => void = () => {}) {
+    this.onReport = onReport
     this.game = game
     this.max = max
   }
@@ -321,8 +420,15 @@ export class Rooms {
     do code = Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('')
     while (this.map.has(code))
     const room = new Room(code, this.game, options, now)
+    room.onReport = this.onReport
     this.map.set(code, room)
     return room
+  }
+
+  /** Las cuentas que están ahora en una sala. */
+  busy(): Set<number> {
+    const seated = [...this.map.values()].flatMap((room) => room.players.filter((p) => p.send && p.account))
+    return new Set(seated.map((p) => p.account!.id))
   }
 
   tick(now: number): void {
