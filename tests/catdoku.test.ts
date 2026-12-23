@@ -19,7 +19,7 @@ const WRONG = Array.from({ length: 36 }, (_, i) => i).filter((i) => !CATS.includ
 function table(options: Partial<Options>, count: number) {
   let now = 1_000_000
   const rooms = new Rooms(catdoku(BOARDS), 10)
-  const room = rooms.create({ mode: 'race', n: 6, rounds: 1, ...options }, now)!
+  const room = rooms.create({ mode: 'race', n: 6, wins: 1, ...options }, now)!
   const seen: ServerMessage[][] = []
   const add = (nick: string) => {
     const box: ServerMessage[] = []
@@ -166,27 +166,36 @@ describe('gato equivocado', () => {
 describe('rondas', () => {
   const win = (t: ReturnType<typeof table>, k: number) => CATS.forEach((cell) => t.cat(t.players[k], cell))
 
-  it('se juegan seguidas y se para cuando ya no se puede remontar', () => {
-    const t = table({ rounds: 3 }, 2)
-    t.begin()
-    win(t, 0)
-    expect(t.view(0)).toMatchObject({ phase: 'roundEnd', roundWinner: t.players[0].id, champions: [] })
-    t.pass(ROUND_END_MS)
-    expect(t.view(0)).toMatchObject({ phase: 'countdown', round: 2, match: null })
-    t.pass(COUNTDOWN_MS)
-    win(t, 0)
-    expect(t.view(0)).toMatchObject({ phase: 'finished', round: 2, champions: [t.players[0].id] })
+  it('gana la partida quien antes gane las rondas pedidas', () => {
+    for (const wins of [1, 2, 3, 4]) {
+      const t = table({ wins }, 3)
+      t.begin()
+      // antes de que el primero llegue, los otros se quedan a una
+      const order = [...Array(wins - 1).fill(1), ...Array(wins - 1).fill(2), ...Array(wins).fill(0)] as number[]
+      order.forEach((k, i) => {
+        win(t, k)
+        const last = i === order.length - 1
+        expect(t.view(0)).toMatchObject({
+          phase: last ? 'finished' : 'roundEnd',
+          round: i + 1,
+          roundWinner: t.players[k].id,
+          champions: last ? [t.players[0].id] : [],
+        })
+        if (last) return
+        t.pass(ROUND_END_MS)
+        expect(t.view(0)).toMatchObject({ phase: 'countdown', round: i + 2, match: null })
+        t.pass(COUNTDOWN_MS)
+      })
+      expect(t.view(0).players.map((p) => p.points)).toEqual([wins, wins - 1, wins - 1])
+    }
   })
 
-  it('a igualdad de rondas gana quien suma más gatos', () => {
-    const t = table({ rounds: 3 }, 3)
+  it('una ronda en la que nadie pone un gato acaba la partida: gana quien vaya por delante', () => {
+    const t = table({ wins: 4 }, 2)
     t.begin()
-    for (const k of [0, 1, 2]) {
-      if (k === 0) t.cat(t.players[1], CATS[0])
-      win(t, k)
-      t.pass(ROUND_END_MS + COUNTDOWN_MS)
-    }
-    expect(t.view(0)).toMatchObject({ phase: 'finished', champions: [t.players[1].id] })
+    win(t, 1)
+    t.pass(ROUND_END_MS + COUNTDOWN_MS + 5 * 60_000)
+    expect(t.view(0)).toMatchObject({ phase: 'finished', round: 2, roundWinner: null, champions: [t.players[1].id] })
   })
 
   it('la revancha empieza de cero, y se puede volver a los ajustes', () => {
@@ -226,12 +235,12 @@ describe('la sala', () => {
 
   it('no deja pasar a conquista con más jugadores de los que caben', () => {
     const t = table({}, 5)
-    t.room.setOptions(t.players[0], { mode: 'conquest', n: 6, rounds: 1 }, t.now())
+    t.room.setOptions(t.players[0], { mode: 'conquest', n: 6, wins: 1 }, t.now())
     expect(t.view(0).options.mode).toBe('race')
-    t.room.setOptions(t.players[0], { mode: 'race', n: 9, rounds: 5 }, t.now())
-    t.room.setOptions(t.players[1], { mode: 'race', n: 6, rounds: 1 }, t.now())
-    t.room.setOptions(t.players[0], { mode: 'race', n: 40, rounds: 5 }, t.now())
-    expect(t.view(0).options).toEqual({ mode: 'race', n: 9, rounds: 5 })
+    t.room.setOptions(t.players[0], { mode: 'race', n: 9, wins: 4 }, t.now())
+    t.room.setOptions(t.players[1], { mode: 'race', n: 6, wins: 1 }, t.now())
+    t.room.setOptions(t.players[0], { mode: 'race', n: 40, wins: 4 }, t.now())
+    expect(t.view(0).options).toEqual({ mode: 'race', n: 9, wins: 4 })
   })
 
   it('quien vuelve a tiempo recupera su sitio y su tablero', () => {
@@ -254,7 +263,7 @@ describe('la sala', () => {
     t.drop(t.players[0])
     t.pass(GRACE_MS)
     expect(t.view(1)).toMatchObject({ phase: 'finished', champions: [t.players[1].id] })
-    const left = table({ rounds: 3 }, 2)
+    const left = table({ wins: 3 }, 2)
     left.begin()
     left.room.leave(left.players[1], left.now())
     expect(left.view(0)).toMatchObject({ phase: 'finished', champions: [left.players[0].id] })
@@ -271,7 +280,7 @@ describe('la sala', () => {
   })
 
   it('quien llega con la partida empezada juega desde la ronda siguiente', () => {
-    const t = table({ rounds: 3, mode: 'race' }, 2)
+    const t = table({ wins: 3, mode: 'race' }, 2)
     t.begin()
     const late = t.add('Tarde')
     t.cat(late, CATS[0])
@@ -298,8 +307,8 @@ describe('la sala', () => {
 
   it('hay un máximo de salas, y no se crean con ajustes raros', () => {
     const rooms = new Rooms(catdoku(BOARDS), 2)
-    const options = { mode: 'race', n: 6, rounds: 1 }
-    for (const bad of [null, 'x', {}, { ...options, n: 5 }, { ...options, mode: '__proto__' }, { ...options, rounds: '1' }])
+    const options = { mode: 'race', n: 6, wins: 1 }
+    for (const bad of [null, 'x', {}, { ...options, n: 5 }, { ...options, mode: '__proto__' }, { ...options, wins: '1' }, { ...options, wins: 5 }, { mode: 'race', n: 6, rounds: 1 }])
       expect(rooms.create(bad, 0)).toBeNull()
     expect(rooms.create(options, 0)).not.toBeNull()
     expect(rooms.create(options, 0)).not.toBeNull()

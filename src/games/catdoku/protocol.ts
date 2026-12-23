@@ -2,13 +2,14 @@
 export const MODES = ['race', 'conquest'] as const
 export type Mode = (typeof MODES)[number]
 export const SIZES = [6, 7, 8, 9] as const
-export const ROUNDS = [1, 3, 5] as const
+/** Rondas que hay que ganar. */
+export const WINS = [1, 2, 3, 4] as const
 export const MAX_PLAYERS: Record<Mode, number> = { race: 8, conquest: 4 }
 
 export interface Options {
   mode: Mode
   n: number
-  rounds: number
+  wins: number
 }
 
 /** Poner un gato. */

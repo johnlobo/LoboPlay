@@ -10,7 +10,7 @@
  * quien haya fallado menos y, si no, quien llegó antes a esa cuenta.
  */
 import { randomInt } from 'node:crypto'
-import { MAX_PLAYERS, MODES, ROUNDS, SIZES, type MatchView, type Options, type Wrong } from './protocol.ts'
+import { MAX_PLAYERS, MODES, SIZES, WINS, type MatchView, type Options, type Wrong } from './protocol.ts'
 import type { Game, Match } from '../../rooms.ts'
 
 /** [n, regiones por filas, fila del gato de cada columna], como en daily.json. */
@@ -105,10 +105,10 @@ export function catdoku(boards: PackedBoard[]): Game<Options> {
   return {
     parseOptions(raw) {
       if (!raw || typeof raw !== 'object') return null
-      const { mode, n, rounds } = raw as Partial<Options>
+      const { mode, n, wins } = raw as Partial<Options>
       const valid =
-        MODES.some((m) => m === mode) && SIZES.some((s) => s === n) && ROUNDS.some((r) => r === rounds)
-      return valid ? { mode: mode!, n: n!, rounds: rounds! } : null
+        MODES.some((m) => m === mode) && SIZES.some((s) => s === n) && WINS.some((w) => w === wins)
+      return valid ? { mode: mode!, n: n!, wins: wins! } : null
     },
     maxPlayers: ({ mode }) => MAX_PLAYERS[mode],
     roundMs: ({ n }) => MINUTES[n] * 60_000,

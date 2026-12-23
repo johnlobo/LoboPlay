@@ -31,7 +31,7 @@ La app lleva una copia de `src/protocol.ts` y de `src/games/<juego>/protocol.ts`
 
 ## Añadir un juego
 
-1. `src/games/<juego>/protocol.ts`: ajustes (con `rounds`), jugada y lo que se ve de la ronda.
+1. `src/games/<juego>/protocol.ts`: ajustes (con `wins`, las rondas que hay que ganar), jugada y lo que se ve de la ronda.
 2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí.
 3. Registrarlo en `src/main.ts` y poner `ORIGINS_<JUEGO>` en `compose.yml`.
 4. En Caddy, `handle /partidas/*` en la web del juego.
