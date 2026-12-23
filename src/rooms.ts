@@ -278,10 +278,10 @@ export class Room {
       if (p.id === this.roundWinner) p.points++
     }
     this.activity = now
-    const points = active.map((p) => p.points).sort((a, b) => b - a)
-    const left = this.options.rounds - this.round
-    // Con una ventaja que ya no se puede remontar no hace falta seguir
-    if (left <= 0 || points[0] - (points[1] ?? 0) > left) this.finish()
+    // Si nadie ha hecho nada en toda la ronda, no hay nadie jugando: sin esto,
+    // una sala abandonada con la app abierta no acabaría nunca
+    const done = active.some((p) => p.points >= this.options.wins)
+    if (done || this.roundWinner === null) this.finish()
     else this.enter('roundEnd', now + ROUND_END_MS)
   }
 

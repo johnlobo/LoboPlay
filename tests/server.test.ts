@@ -6,7 +6,7 @@ import { DEFAULTS, startServer, type Config } from '../src/server.ts'
 import { PROTOCOL, type ClientMessage, type ServerMessage } from '../src/protocol.ts'
 
 const ORIGIN = 'https://catdoku.test'
-const OPTIONS = { mode: 'race', n: 6, rounds: 1 }
+const OPTIONS = { mode: 'race', n: 6, wins: 1 }
 let running: ReturnType<typeof startServer>[] = []
 afterEach(() => {
   for (const s of running) s.stop()

@@ -8,7 +8,7 @@
  *
  * El servidor manda la sala entera en cada cambio: reconectar es recibirla otra vez.
  */
-export const PROTOCOL = 1
+export const PROTOCOL = 2
 
 export const MIN_PLAYERS = 2
 
@@ -19,7 +19,8 @@ export const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 
 /** Ajustes de una partida. Cada juego añade los suyos. */
 export interface BaseOptions {
-  rounds: number
+  /** Rondas que hay que ganar para llevarse la partida. */
+  wins: number
 }
 
 export type ClientMessage<Options extends BaseOptions = BaseOptions, Move = unknown> =
