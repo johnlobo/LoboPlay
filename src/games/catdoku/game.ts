@@ -17,7 +17,8 @@
  * quien llegó antes a esa cuenta.
  */
 import { randomInt } from 'node:crypto'
-import { LIVES, MAX_X, MODES, RULES, WINS, type MatchView, type Options, type Wrong } from './protocol.ts'
+import { Bot, BOT_NAMES } from './bot.ts'
+import { BOT_LEVELS, LIVES, MAX_X, MODES, RULES, WINS, type MatchView, type Move, type Options, type Wrong } from './protocol.ts'
 import type { Game, Match, Seat } from '../../rooms.ts'
 
 /** [n, regiones por filas, fila del gato de cada columna], como en daily.json. */
@@ -53,6 +54,7 @@ class CatdokuMatch implements Match {
   private readonly xs = new Set<number>()
   private lives: number | null
   private over = false
+  private readonly bots = new Map<number, Bot>()
 
   constructor(boards: PackedBoard[], { mode }: Options, seats: Seat[], now: number) {
     this.boards = boards
@@ -90,6 +92,21 @@ class CatdokuMatch implements Match {
       this.next(me)
     }
     return { changed: true }
+  }
+
+  think(player: number, level: number, now: number): Move | null {
+    const me = this.runners.get(player)
+    if (!me || this.over || now < me.blockedUntil) return null
+    let bot = this.bots.get(player)
+    // En maratón, cada tablero se empieza a mirar de cero
+    if (!bot || bot.board !== me.board) {
+      const [n, regions] = this.boards[me.board]
+      bot = new Bot(n, regions, this.solutions[me.board], level, me.board, now)
+      this.bots.set(player, bot)
+    }
+    const cell = bot.think(this.shared ? this.found() : me.cats, me.wrong, now)
+    if (cell === null) return null
+    return this.mode === 'marathon' ? { cell, board: me.board } : { cell }
   }
 
   private miss(me: Runner, cell: number, now: number): ReturnType<Match['move']> {
@@ -256,6 +273,7 @@ export function catdoku(boards: PackedBoard[]): Game<Options> {
     },
     minPlayers: ({ mode }) => RULES[mode].min,
     maxPlayers: ({ mode }) => RULES[mode].max,
+    bots: ({ mode }) => (RULES[mode].bots ? { levels: BOT_LEVELS, names: BOT_NAMES } : null),
     format: ({ mode }) => (mode === 'coop' || mode === 'teams' || mode === 'knockout' ? mode : 'solo'),
     roundMs: ({ mode, n }) => (mode === 'coop' ? COOP_MINUTES : mode === 'marathon' ? MARATHON_MINUTES : MINUTES)[n] * 60_000,
     kind: ({ mode, n }) => ({ mode, size: n }),

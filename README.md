@@ -29,6 +29,7 @@ La app lleva una copia de `src/protocol.ts` y de `src/games/<juego>/protocol.ts`
 
 - **Entrar**: `create` o `join` con el código. El servidor responde con un secreto (`token`) que solo sirve para volver a ese sitio con `resume`.
 - **Jugar**: `move`, con el número de ronda. El servidor comprueba cada jugada, y quién fue antes es el orden de llegada.
+- **Bots**: quien manda los añade, cambia o quita con `bot` en la espera. Con `bots` en `create` se empieza a jugar sin sala de espera. Dejan su sitio a quien entra, y las partidas con bots no se guardan.
 - **Quién es**: la app crea una clave al azar y la manda en `key` al entrar. Sin ella se juega igual, pero no cuenta. Los demás solo ven un `pid`.
 - **La otra conexión**: con la app abierta, `hello` por un WebSocket aparte. Por ahí llegan `me` (estadísticas y compañeros, cada vez que cambian) e `invite`. También sirve para quitar a un compañero (`remove`), cambiar de móvil (`link` y `claim`) y borrarlo todo (`wipe`).
 - **Tiempos**: con la partida en marcha se guarda el sitio 1 minuto, y en la espera 5. Una sala sin actividad se borra a los 10 minutos.
@@ -42,7 +43,7 @@ Están en `DATA/loboplay.db` (por defecto, `data/`), con una copia diaria en `DA
 ## Añadir un juego
 
 1. `src/games/<juego>/protocol.ts`: ajustes (con `wins`, las rondas que hay que ganar), jugada y lo que se ve de la ronda.
-2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `format()` dice cómo va la partida: cada uno por su cuenta, por equipos, todos juntos o por eliminación. `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí. `kind()` y `detail()` son para las estadísticas.
+2. `src/games/<juego>/game.ts`: un `Game` (ver `src/rooms.ts`). `format()` dice cómo va la partida: cada uno por su cuenta, por equipos, todos juntos o por eliminación. `view()` decide qué ve cada jugador: lo que no deba saber no puede salir de ahí. `kind()` y `detail()` son para las estadísticas. Para que haya bots, `bots()` y, en la ronda, `think()`.
 3. Registrarlo en `src/main.ts` y poner `ORIGINS_<JUEGO>` en `compose.yml`.
 4. En Caddy, `handle /partidas/*` en la web del juego.
 
@@ -57,6 +58,7 @@ Vale para juegos de turnos o de «quién llega antes». Uno de acción, con much
 - **Maratón** (2 a 8): tableros seguidos, los mismos para todos, durante 3 a 6 minutos. Se puede saltar uno (`skip`) a cambio de 5 segundos.
 - **Eliminación** (3 a 8): cada ronda cae el último, y se queda mirando a quien va primero.
 - Un gato equivocado deja 5 segundos sin poder poner otro (en cooperativo cuesta una vida). En los empates gana quien ha fallado menos y, si no, quien llegó antes a esa cuenta.
+- **Bots** (`bot.ts`), menos en Equipos y Cooperativo: razonan con las pistas de la app (`hint.ts`, copia de `src/core/hint.ts` de CatDokuApp) y tardan según lo difícil que sea cada paso. En 7×7 acaban en unos 190, 106, 62 y 35 s, del nivel más fácil al más difícil. Los ritmos están en `LEVELS`.
 - `boards.json`: 100 tableros de cada tamaño de 6×6 a 9×9 y 24 de 10×10 y de 11×11 (las regiones y filas, en base 36), generados con `generator/gen_multi.py` de CatDokuApp. No están entre los niveles ni los retos.
 
 ## Seguridad

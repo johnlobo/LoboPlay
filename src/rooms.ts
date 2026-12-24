@@ -20,6 +20,8 @@ import type { Account } from './store.ts'
 export interface Match {
   /** Jugada de un jugador. Devuelve lo que solo ve él, si hay algo. */
   move(player: number, move: Record<string, unknown>, now: number): { changed: boolean; event?: unknown }
+  /** Lo que hace ahora un bot de este nivel, o null si sigue pensando. Se pregunta varias veces por segundo. */
+  think?(player: number, level: number, now: number): Record<string, unknown> | null
   /** La ronda para este jugador: aquí no puede ir nada que no deba saber. */
   view(player: number, now: number): unknown
   /** Lo que lleva cada uno: gatos, fichas... */
@@ -57,6 +59,8 @@ export interface Game<Options extends BaseOptions = BaseOptions> {
   maxPlayers(options: Options): number
   format(options: Options): Format
   roundMs(options: Options): number
+  /** Si pueden jugar bots: cuántos niveles hay y cómo se llaman. */
+  bots?(options: Options): { levels: number; names: readonly string[] } | null
   /** `used` es de la sala: el juego apunta ahí lo que no quiere repetir. */
   start(options: Options, seats: Seat[], used: Set<number>, now: number): Match
   /** Cómo se agrupan sus partidas en las estadísticas. */
@@ -98,6 +102,8 @@ export interface Player {
   /** De quién son los resultados. Null: no se guardan. */
   account: Account | null
   nick: string
+  /** El nivel, si es un bot. */
+  bot: number | null
   color: number
   /** El secreto que permite volver a este sitio. */
   token: string
@@ -151,7 +157,37 @@ export class Room {
   }
 
   isFull(): boolean {
-    return this.players.length >= this.game.maxPlayers(this.options)
+    // En la sala de espera, los bots dejan su sitio a quien llegue
+    const seated = this.phase === 'lobby' ? this.humans() : this.players
+    return seated.length >= this.game.maxPlayers(this.options)
+  }
+
+  private humans(): Player[] {
+    return this.players.filter((p) => p.bot === null)
+  }
+
+  /** Quita los bots que no caben, o todos si el modo no los admite. */
+  private trim(options: BaseOptions, room = this.game.maxPlayers(options)): void {
+    const keep = this.game.bots?.(options) ? Math.max(0, room - this.humans().length) : 0
+    const bots = this.players.filter((p) => p.bot !== null).slice(0, keep)
+    this.players = this.players.filter((p) => p.bot === null || bots.includes(p))
+  }
+
+  /** Añade un bot, cambia el nivel de uno o lo quita. Solo en la sala de espera. */
+  setBot(player: Player, level: unknown, id: unknown, now: number): void {
+    if (player.id !== this.host(now) || this.phase !== 'lobby') return
+    const bots = this.game.bots?.(this.options)
+    const valid = typeof level === 'number' && Number.isInteger(level) && level >= 0 && level < (bots?.levels ?? 0)
+    if (id !== undefined) {
+      const bot = this.players.find((p) => p.id === id && p.bot !== null)
+      if (bot && valid) bot.bot = level
+      else if (bot && level === null) this.players = this.players.filter((p) => p !== bot)
+    } else if (bots && valid && this.players.length < this.game.maxPlayers(this.options)) {
+      const free = bots.names.filter((name) => !this.players.some((p) => p.nick === name))
+      // Un bot es un jugador que siempre está y al que no hay nada que mandar
+      this.seat(free[randomInt(free.length)], () => {}, null, level)
+    }
+    this.touch(now)
   }
 
   join(nick: string, send: Send, now: number, account: Account | null = null): Player {
@@ -159,11 +195,19 @@ export class Room {
     // Quien vuelve a entrar con el código recupera su sitio. Si lo tiene ocupado
     // (dos móviles suyos en la misma sala), el segundo juega sin contar.
     if (before && !before.send) return this.resume(before.token, send, now)!
+    if (this.phase === 'lobby') this.trim(this.options, this.game.maxPlayers(this.options) - 1)
+    const player = this.seat(nick, send, before ? null : account, null)
+    this.touch(now)
+    return player
+  }
+
+  private seat(nick: string, send: Send, account: Account | null, bot: number | null): Player {
     const taken = new Set(this.players.map((p) => p.color))
     const player: Player = {
       id: this.nextId++,
-      account: before ? null : account,
+      account,
       nick,
+      bot,
       color: Array.from({ length: COLORS }, (_, k) => k).find((k) => !taken.has(k)) ?? 0,
       token: randomBytes(16).toString('base64url'),
       send,
@@ -175,7 +219,6 @@ export class Room {
       total: 0,
     }
     this.players.push(player)
-    this.touch(now)
     return player
   }
 
@@ -225,14 +268,18 @@ export class Room {
 
   /** Manda el más antiguo que siga conectado (o que acabe de cortarse). */
   host(now: number): number {
-    const present = this.players.find((p) => p.send || now - p.offlineSince < HOST_GRACE_MS)
-    return (present ?? this.players[0])?.id ?? 0
+    const humans = this.humans()
+    const present = humans.find((p) => p.send || now - p.offlineSince < HOST_GRACE_MS)
+    return (present ?? humans[0])?.id ?? 0
   }
 
   setOptions(player: Player, raw: unknown, now: number): void {
     if (player.id !== this.host(now) || this.phase !== 'lobby') return
     const options = this.game.parseOptions(raw)
-    if (options && this.players.length <= this.game.maxPlayers(options)) this.options = options
+    if (options && this.humans().length <= this.game.maxPlayers(options)) {
+      this.options = options
+      this.trim(options)
+    }
     this.touch(now) // también si no vale: la app vuelve a ver los buenos
   }
 
@@ -276,7 +323,7 @@ export class Room {
       this.dirty = true
       this.checkEnough(now)
     }
-    if (!this.players.length) return false
+    if (!this.humans().length) return false
     const waiting = this.phase === 'lobby' || this.phase === 'finished'
     if (waiting && now - this.activity >= IDLE_MS) return false
 
@@ -287,8 +334,18 @@ export class Room {
         this.endRound(now)
       } else if (this.phase === 'roundEnd') this.nextRound(now)
     }
+    if (this.phase === 'playing') this.runBots(now)
     if (this.host(now) !== this.lastHost) this.dirty = true
     return true
+  }
+
+  private runBots(now: number): void {
+    for (const p of this.active()) {
+      if (p.bot === null) continue
+      const move = this.match!.think?.(p.id, p.bot, now)
+      if (move) this.move(p, this.round, move, now)
+      if (this.phase !== 'playing') return
+    }
   }
 
   /** Manda la sala a todos si algo ha cambiado. */
@@ -316,6 +373,7 @@ export class Room {
         id: p.id,
         pid: p.account?.pid ?? null,
         nick: p.nick,
+        bot: p.bot,
         color: p.color,
         online: p.send !== null,
         playing: p.playing,
@@ -393,6 +451,8 @@ export class Room {
       loser.out = this.round
       const left = this.active()
       if (left.length === 1) this.end(left)
+      // Sin personas en juego no se sigue: gana el bot que iba mejor
+      else if (left.every((p) => p.bot !== null)) this.end(left.filter((p) => this.roundWinners.includes(p.id)))
       else this.enter('roundEnd', now + ROUND_END_MS)
     } else if (nobody || active.some((p) => p.points >= this.options.wins)) this.finish()
     else this.enter('roundEnd', now + ROUND_END_MS)
@@ -432,6 +492,8 @@ export class Room {
 
   private report(champions: Player[]): Report | null {
     const tallies = [...this.tallies.values()]
+    // Contra bots no cuenta: sería fácil inflar las victorias
+    if (tallies.some((t) => t.player.bot !== null)) return null
     // Sin una sola jugada buena, o con todos fuera, no ha habido partida
     if (!this.active().length || tallies.length < 2 || !tallies.some((t) => t.made)) return null
     const { format } = this
