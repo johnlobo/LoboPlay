@@ -36,6 +36,8 @@ const MAX_BUFFERED = 256 * 1024
 const HELLO_MS = 10_000
 const TICK_MS = 100
 const PING_MS = 25_000
+/** Los que se piden de golpe al crear la sala: el tope de verdad es el del modo. */
+const MAX_BOTS = 8
 const LINK_MS = 10 * 60_000
 
 /** Caddy pone la IP real al final de X-Forwarded-For, y nadie más llega aquí. */
@@ -148,7 +150,13 @@ export function startServer(
       const nick = cleanNick(message.nick) || 'Jugador'
       if (message.t === 'create') {
         const room = creations.hit(ip, now) ? rooms.create(message.options, now) : null
-        return room ? sit(room, room.join(nick, send, now, identify(message.key, nick, now))) : send({ t: 'error', error: 'busy' })
+        if (!room) return send({ t: 'error', error: 'busy' })
+        const player = room.join(nick, send, now, identify(message.key, nick, now))
+        if (Array.isArray(message.bots) && message.bots.length) {
+          for (const level of message.bots.slice(0, MAX_BOTS)) room.setBot(player, level, undefined, now)
+          room.start(player, now)
+        }
+        return sit(room, player)
       }
       if (misses.blocked(ip, now)) return send({ t: 'error', error: 'busy' })
       const room = rooms.map.get(parseCode(message.code) ?? '')
@@ -241,6 +249,7 @@ export function startServer(
       else if (message.t === 'options') room.setOptions(player, message.options, now)
       else if (message.t === 'start') room.start(player, now)
       else if (message.t === 'team') room.switchTeam(player, now)
+      else if (message.t === 'bot') room.setBot(player, message.level, message.id, now)
       else if (message.t === 'lobby') room.backToLobby(player, now)
       else if (message.t === 'invite') invite(seat, message.to, now)
       else if (message.t === 'leave') {

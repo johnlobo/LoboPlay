@@ -8,16 +8,20 @@ interface Rules {
   max: number
   /** Se juega a rondas ganadas. Si no, la partida acaba sola. */
   rounds: boolean
+  /** Pueden jugar bots. */
+  bots: boolean
 }
 
 export const RULES: Record<Mode, Rules> = {
-  race: { sizes: [6, 7, 8, 9], min: 2, max: 8, rounds: true },
-  conquest: { sizes: [6, 7, 8, 9], min: 2, max: 4, rounds: true },
-  coop: { sizes: [8, 9, 10, 11], min: 2, max: 4, rounds: false },
-  teams: { sizes: [6, 7, 8, 9], min: 4, max: 4, rounds: true },
-  marathon: { sizes: [6, 7, 8], min: 2, max: 8, rounds: true },
-  knockout: { sizes: [6, 7, 8, 9], min: 3, max: 8, rounds: false },
+  race: { sizes: [6, 7, 8, 9], min: 2, max: 8, rounds: true, bots: true },
+  conquest: { sizes: [6, 7, 8, 9], min: 2, max: 4, rounds: true, bots: true },
+  coop: { sizes: [8, 9, 10, 11], min: 2, max: 4, rounds: false, bots: false },
+  teams: { sizes: [6, 7, 8, 9], min: 4, max: 4, rounds: true, bots: false },
+  marathon: { sizes: [6, 7, 8], min: 2, max: 8, rounds: true, bots: true },
+  knockout: { sizes: [6, 7, 8, 9], min: 3, max: 8, rounds: false, bots: true },
 }
+/** Niveles de los bots, del más fácil (0) al más difícil. */
+export const BOT_LEVELS = 4
 /** Rondas que hay que ganar. */
 export const WINS = [1, 2, 3, 4] as const
 /** Fallos que se le perdonan al grupo en cooperativo: con uno más se pierde. */

@@ -25,7 +25,8 @@ export interface BaseOptions {
 
 export type ClientMessage<Options extends BaseOptions = BaseOptions, Move = unknown> =
   /** `key` es la clave de este móvil (32 bytes al azar, en base64url). Sin ella se juega igual, pero no cuenta. */
-  | { t: 'create'; v: number; nick: string; options: Options; key?: string }
+  /** Con `bots` (el nivel de cada uno) no hay sala de espera: se empieza a jugar contra ellos. */
+  | { t: 'create'; v: number; nick: string; options: Options; key?: string; bots?: number[] }
   | { t: 'join'; v: number; code: string; nick: string; key?: string }
   | { t: 'resume'; v: number; code: string; token: string }
   | { t: 'options'; options: Options }
@@ -33,6 +34,8 @@ export type ClientMessage<Options extends BaseOptions = BaseOptions, Move = unkn
   | { t: 'start' }
   /** Pasarse al otro equipo, en la sala de espera. */
   | { t: 'team' }
+  /** En la sala de espera, quien manda: añadir un bot, cambiar el nivel de uno (`id`) o quitarlo (`level` null). */
+  | { t: 'bot'; level: number | null; id?: number }
   /** De los resultados a la sala de espera, para cambiar los ajustes. */
   | { t: 'lobby' }
   | { t: 'move'; round: number; move: Move }
@@ -94,6 +97,8 @@ export interface PlayerView {
   /** Quién es, de una sala a otra. Null si sus partidas no se guardan. */
   pid: string | null
   nick: string
+  /** El nivel, desde 0, si es un bot. */
+  bot: number | null
   /** 0..7: nadie lo comparte en una sala. */
   color: number
   online: boolean
